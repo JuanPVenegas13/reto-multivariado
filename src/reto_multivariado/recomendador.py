@@ -4,8 +4,9 @@ Dos métodos con la misma interfaz:
 
 - `RecomendadorGower`: método principal. Distancia de Gower calculada solo sobre
   las variables que el empleado llenó.
-- `RecomendadorBaseline`: método de referencia. Imputa con la mediana, aplica
-  one-hot, z-score y PCA, y mide similitud (coseno o euclidiana).
+- `RecomendadorBaseline`: método de referencia, con lo visto en clase. Imputa con
+  la mediana, aplica one-hot, z-score y PCA, y mide la similitud con
+  `cosine_similarity` o `euclidean_distances` de sklearn.
 
 Uso:
     rec = RecomendadorGower().fit(catalogo_limpio)
@@ -25,6 +26,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from sklearn.decomposition import PCA
+from sklearn.impute import SimpleImputer
+from sklearn.metrics.pairwise import cosine_similarity, euclidean_distances
+from sklearn.preprocessing import StandardScaler
 
 # --- Variables que entran en la distancia ------------------------------------
 
@@ -305,14 +309,20 @@ def _mostrar(valor, tipo) -> str | None:
 # --- Método de referencia: baseline PCA ---------------------------------------
 
 class RecomendadorBaseline:
-    """Imputar con mediana → one-hot → z-score → PCA → similitud.
+    """Método de referencia, con las herramientas de sklearn vistas en clase.
 
-    Usa las mismas variables y transformaciones que Gower (log, recorte p1–p99,
-    tope de temperatura) para que la comparación sea justa.
-
-    Pesos por propiedad: cada numérica estandarizada tiene varianza 1; el bloque
-    one-hot de una categórica se multiplica por 1/sqrt(Σ p(1-p)) para que su
-    varianza total también sea 1, en lugar de crecer con el número de categorías.
+    1. Mismas transformaciones que Gower (log, recorte p1–p99, tope de temperatura),
+       para que la comparación sea justa.
+    2. `SimpleImputer(strategy="median")`: rellena faltantes con la mediana de la familia.
+    3. `StandardScaler`: z-score de las numéricas.
+    4. One-hot de las categóricas con pesos por propiedad: cada numérica estandarizada
+       tiene varianza 1; el bloque one-hot se multiplica por 1/sqrt(Σ p(1-p)) para que su
+       varianza total también sea 1, en lugar de crecer con el número de categorías.
+    5. `PCA` con el 90 % de la varianza.
+    6. Similitud entre la ficha q y cada producto p_i en el espacio PCA:
+       - "coseno": `cosine_similarity` → similitud = q·p_i / (‖q‖‖p_i‖); se recomienda
+         el arg máx (mayor similitud primero).
+       - "euclidiana": `euclidean_distances` → ‖q − p_i‖; menor distancia primero.
     """
 
     def __init__(self, metrica: str = "coseno", varianza: float = 0.90):
@@ -328,10 +338,9 @@ class RecomendadorBaseline:
             datos_fam = self.catalogo_[self.catalogo_["familia"] == fam]
             v = VARIABLES[fam]
             esc = Escalador().fit(datos_fam, v["numericas"])
-            num = pd.concat([esc.transform(datos_fam), datos_fam[v["binarias"]].astype(float)], axis=1)
-            mediana = num.median()
-            num = num.fillna(mediana)
-            media, desv = num.mean(), num.std(ddof=0).replace(0, 1.0)
+            num = self._numericas(esc, v, datos_fam)
+            imputador = SimpleImputer(strategy="median", keep_empty_features=True).fit(num)
+            escalador_z = StandardScaler().fit(imputador.transform(num))
 
             categorias, pesos, frecuencias = {}, {}, {}
             for c in v["categoricas"]:
@@ -340,7 +349,7 @@ class RecomendadorBaseline:
                 frecuencias[c] = frec.to_numpy()
                 pesos[c] = 1.0 / np.sqrt((frec * (1 - frec)).sum())
 
-            modelo = dict(esc=esc, mediana=mediana, media=media, desv=desv,
+            modelo = dict(esc=esc, imputador=imputador, escalador_z=escalador_z,
                           categorias=categorias, pesos=pesos, frecuencias=frecuencias)
             x = self._vectorizar(modelo, fam, datos_fam)
             modelo["pca"] = PCA(n_components=self.varianza, svd_solver="full").fit(x)
@@ -348,12 +357,16 @@ class RecomendadorBaseline:
             self.modelos_[fam] = modelo
         return self
 
+    @staticmethod
+    def _numericas(esc: Escalador, v: dict, datos: pd.DataFrame) -> pd.DataFrame:
+        """Numéricas transformadas (log, recorte) + binarias, aún con faltantes."""
+        return pd.concat([esc.transform(datos), datos[v["binarias"]].astype(float)], axis=1)
+
     def _vectorizar(self, m: dict, familia: str, datos: pd.DataFrame) -> np.ndarray:
         v = VARIABLES[familia]
         datos = datos.reindex(columns=variables_de(familia))
-        num = pd.concat([m["esc"].transform(datos), datos[v["binarias"]].astype(float)], axis=1)
-        num = (num.fillna(m["mediana"]) - m["media"]) / m["desv"]
-        bloques = [num.to_numpy()]
+        num = self._numericas(m["esc"], v, datos)
+        bloques = [m["escalador_z"].transform(m["imputador"].transform(num))]
         for c in v["categoricas"]:
             oh = np.array([[float(val == cat) for cat in m["categorias"][c]] for val in datos[c]])
             faltan = datos[c].isna().to_numpy()
@@ -362,22 +375,27 @@ class RecomendadorBaseline:
         return np.hstack(bloques)
 
     def recomendar(self, consulta: dict, k: int | None = 10) -> pd.DataFrame:
+        """Top-k. Columnas: codigo, similitud (solo coseno) y distancia.
+
+        `distancia` siempre es "menor = más parecido" (1 − similitud en coseno), para que
+        la evaluación trate igual a todos los métodos.
+        """
         familia, requiere_nsf, valores = leer_consulta(consulta)
         valores = _utilizables(valores)
         m = self.modelos_[familia]
-        z_q = m["pca"].transform(self._vectorizar(m, familia, pd.DataFrame([valores])))[0]
+        q = m["pca"].transform(self._vectorizar(m, familia, pd.DataFrame([valores])))
         idx = self.catalogo_.index[filtrar_catalogo(self.catalogo_, familia, requiere_nsf)]
-        z_p = m["z"].loc[idx].to_numpy()
+        P = m["z"].loc[idx].to_numpy()
 
+        res = pd.DataFrame({"codigo": self.catalogo_.loc[idx, "codigo"].to_numpy()})
         if self.metrica == "coseno":
-            normas = np.linalg.norm(z_p, axis=1) * np.linalg.norm(z_q)
-            distancia = 1 - (z_p @ z_q) / np.where(normas > 0, normas, 1.0)
+            res["similitud"] = cosine_similarity(q, P)[0]
+            res["distancia"] = 1 - res["similitud"]
+            res = res.sort_values("similitud", ascending=False, kind="mergesort")
         else:
-            distancia = np.linalg.norm(z_p - z_q, axis=1)
-
-        res = pd.DataFrame({"codigo": self.catalogo_.loc[idx, "codigo"].to_numpy(),
-                            "distancia": distancia})
-        res = res.sort_values("distancia", kind="mergesort").reset_index(drop=True)
+            res["distancia"] = euclidean_distances(q, P)[0]
+            res = res.sort_values("distancia", kind="mergesort")
+        res = res.reset_index(drop=True)
         res.index += 1
         res.index.name = "posicion"
         return res if k is None else res.head(k)
