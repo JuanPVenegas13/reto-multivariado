@@ -1,0 +1,5 @@
+metodo,hit@5,hit@10,MRR,posicion_mediana,n_consultas
+gower,0.9478,0.9824,0.7551,1.0,1705
+pca_coseno,0.6774,0.8041,0.476,3.0,1705
+pca_euclidiana,0.5425,0.6592,0.3956,4.0,1705
+azar (referencia),0.0511,0.1022,0.0492,112.5,1705

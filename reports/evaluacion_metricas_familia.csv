@@ -1,0 +1,9 @@
+metodo,familia,hit@5,hit@10,MRR,posicion_mediana,n_consultas
+gower,aceite,0.8855,0.9521,0.673,1.0,585
+gower,grasa,0.9804,0.9982,0.798,1.0,1120
+pca_coseno,aceite,0.6718,0.7983,0.4484,3.0,585
+pca_coseno,grasa,0.6804,0.8071,0.4904,3.0,1120
+pca_euclidiana,aceite,0.5248,0.6427,0.3613,5.0,585
+pca_euclidiana,grasa,0.5518,0.6679,0.4135,4.0,1120
+azar (referencia),aceite,0.0683,0.1366,0.0653,59.0,585
+azar (referencia),grasa,0.0422,0.0843,0.0408,112.5,1120
