@@ -1,0 +1,5 @@
+outs:
+- md5: 874cd6044b66269f83bb717a776b7343
+  size: 42031
+  hash: md5
+  path: productos_extendidos.parquet.age
