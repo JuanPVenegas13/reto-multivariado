@@ -1,0 +1,13 @@
+modelo,termino,coeficiente,error_estandar,t,p_value,interpretacion
+factor_velocidad,(intercepto),6.6079,0.1254,52.687,0.0,Valor base del modelo (sin interpretación directa).
+factor_velocidad,espesante_complejo de litio,0.0851,0.0605,1.4079,0.1613,"espesante = complejo de litio en lugar de bentonita: +22% en factor_velocidad, con lo demás igual."
+factor_velocidad,espesante_complejo sulfonato de calcio,-0.0813,0.0547,-1.4868,0.1392,"espesante = complejo sulfonato de calcio en lugar de bentonita: -17% en factor_velocidad, con lo demás igual."
+factor_velocidad,espesante_poliurea,-0.1088,0.0541,-2.0106,0.0462,"espesante = poliurea en lugar de bentonita: -22% en factor_velocidad, con lo demás igual."
+factor_velocidad,aceite_base_mineral,-0.0039,0.0473,-0.0817,0.935,"aceite_base = mineral en lugar de ester: -1% en factor_velocidad, con lo demás igual."
+factor_velocidad,aceite_base_mineral usp,0.1526,0.0682,2.2385,0.0267,"aceite_base = mineral usp en lugar de ester: +42% en factor_velocidad, con lo demás igual."
+factor_velocidad,aceite_base_pao,0.0415,0.054,0.7679,0.4438,"aceite_base = pao en lugar de ester: +10% en factor_velocidad, con lo demás igual."
+factor_velocidad,aceite_base_semi-sintetico,0.002,0.048,0.0416,0.9668,"aceite_base = semi-sintetico en lugar de ester: +0% en factor_velocidad, con lo demás igual."
+factor_velocidad,visc_aceite_base_40c_cst,-0.4241,0.0323,-13.129,0.0,"Al duplicar visc_aceite_base_40c_cst, factor_velocidad cambia -25 % (elasticidad = -0.42)."
+factor_velocidad,penetracion_cono_25c,0.0003,0.0002,1.13,0.2603,"Por cada +10 en penetracion_cono_25c, factor_velocidad cambia +0.6 %."
+visc_100c_cst,(intercepto),-0.3884,0.0439,-8.8409,0.0,Valor base del modelo (sin interpretación directa).
+visc_100c_cst,visc_40c_cst,0.7733,0.0196,39.4556,0.0,"Al duplicar visc_40c_cst, visc_100c_cst cambia +71 % (elasticidad = 0.77)."
