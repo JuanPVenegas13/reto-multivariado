@@ -46,6 +46,13 @@ def test_normalizar_categoria(texto, var, esperado):
     assert normalizar_categoria(texto, var, OPCIONES[var]) == esperado
 
 
+def test_sinonimo_cae_a_opcion_existente():
+    catalogo = {"aceite_base": ["mineral", "pao"], "espesante": ["poliurea", "complejo de litio"]}
+    assert normalizar_categoria("Highly refined mineral oil", "aceite_base", catalogo["aceite_base"]) == "mineral"
+    assert normalizar_categoria("Polyurea", "espesante", catalogo["espesante"]) == "poliurea"
+    assert normalizar_categoria("PAO synthetic", "aceite_base", catalogo["aceite_base"]) == "pao"
+
+
 def test_salida_tipo_claude_se_vuelve_consulta_valida():
     crudo = {"nombre": "X", "familia": "grasa", "aceite_base": "Mineral", "espesante": "lithium complex",
              "grado_nlgi": 2, "corrosion_cobre": "1b", "requiere_nsf": False,

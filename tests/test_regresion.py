@@ -3,7 +3,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from reto_multivariado.regresion import Especificacion, ModeloRegresion
+from reto_multivariado.regresion import (
+    Especificacion,
+    ModeloRegresion,
+    rellenar_estimados,
+)
 
 
 @pytest.fixture
@@ -63,3 +67,12 @@ def test_que_modificar_llega_al_valor_deseado(catalogo, esp):
     assert despues / antes == pytest.approx(1.3, rel=1e-6)
     assert ajuste["valor_necesario"] < prod["visc"]         # coeficiente negativo → hay que bajar visc
     assert (tabla["tipo"] == "cambiar categoría").sum() == 1
+
+
+def test_rellenar_estimados_marca_el_tipo(catalogo, esp):
+    m = ModeloRegresion(esp).fit(catalogo)
+    lleno = rellenar_estimados(catalogo, {"y": m})
+    assert lleno["y"].notna().all()
+    assert (lleno["y__tipo"] == "estimado").sum() == 10
+    assert catalogo["y"].isna().sum() == 10                 # no modifica la entrada
+    pd.testing.assert_series_equal(lleno.loc[10:, "y"], catalogo.loc[10:, "y"])

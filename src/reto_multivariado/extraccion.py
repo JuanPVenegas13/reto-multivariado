@@ -90,8 +90,9 @@ Reglas:
   en minúsculas (p. ej. "pao", "sintetico").
   aceite_base: {opciones.get("aceite_base", [])}
   espesante: {opciones.get("espesante", [])}
-  (Aceite blanco/USP/grado alimenticio → "mineral usp"; altamente refinado → "mineral refinado";
-  hidrocraqueado/grupo II-III → "mineral hc"; parcialmente sintético → "semi-sintetico".)
+  (Aceite blanco/USP/grado alimenticio → "mineral usp"; parcialmente sintético → "semi-sintetico";
+  polialfaolefina → "pao"; polialquilenglicol → "pag"; mineral refinado/hidrocraqueado → la
+  opción mineral más cercana de la lista.)
 - corrosion_cobre: la clasificación ASTM D4048/D130 tal cual ("1a", "1b", "2a"...); "grado 1" → "1a".
 - requiere_nsf: true si la ficha menciona registro NSF H1 / grado alimenticio.
 - notas: una línea con supuestos o conversiones que hiciste.
@@ -146,27 +147,41 @@ def _sin_acentos(s: str) -> str:
     return "".join(c for c in s if not unicodedata.combining(c)).lower()
 
 
+# Patrón → destinos candidatos, del más específico al más general. Solo se usa un
+# destino que exista en el catálogo; si ninguno existe se sigue con el siguiente patrón.
 SINONIMOS = {
     "espesante": [
-        (r"sulfonat|sulphonat", "complejo sulfonato de calcio"),
-        (r"alumin.*poli?ure|poli?ure.*alumin", "complejo de aluminio - poliurea"),
-        (r"alumin", "complejo de aluminio"),
-        (r"poli?ure", "complejo de poliurea"),
-        (r"lit(io|hium)", "complejo de litio"),
-        (r"bentonit|clay|arcilla|organo.?clay", "bentonita"),
-        (r"silic|silica|silice", "silica"),
+        (r"sulfonat|sulphonat", ["complejo sulfonato de calcio"]),
+        (r"alumin.*poli?ure|poli?ure.*alumin", ["complejo de aluminio - poliurea", "poliurea"]),
+        (r"poli?ure", ["poliurea", "complejo de poliurea"]),
+        (r"alumin", ["complejo de aluminio"]),
+        (r"lit(io|hium)", ["complejo de litio"]),
+        (r"bentonit|clay|arcilla", ["bentonita"]),
+        (r"silic|silica|silice", ["silica"]),
     ],
     "aceite_base": [
-        (r"semi|parcial|partially", "semi-sintetico"),
-        (r"usp|white|blanco|food|alimenti|medicinal", "mineral usp"),
-        (r"hidrocraq|hydrocrack|\bhc\b|grupo i[i]+|group i[i]+", "mineral hc"),
-        (r"refin", "mineral refinado"),
-        (r"mineral|petroleum|parafin|nafte", "mineral"),
-        (r"\bpao\b|polialfa|polyalpha", "pao"),
-        (r"ester", "ester"),
-        (r"sintet|synthet", "sintetico"),
+        (r"semi|parcial|partially", ["semi-sintetico"]),
+        (r"usp|white|blanco|food|alimenti|medicinal", ["mineral usp"]),
+        (r"hidrocraq|hydrocrack|\bhc\b|grupo i[i]+|group i[i]+", ["mineral hc", "mineral"]),
+        (r"refin", ["mineral refinado", "mineral"]),
+        (r"mineral|petroleum|parafin|nafte", ["mineral"]),
+        (r"\bpao\b|polialfa|polyalpha|poly-alpha", ["pao"]),
+        (r"\bpag\b|polialquilen|polyalkylene|poliglicol|polyglycol", ["pag"]),
+        (r"ester", ["ester"]),
+        (r"sintet|synthet", ["pao", "sintetico"]),
     ],
 }
+
+
+def _por_sinonimo(texto: str, var: str, opciones: list[str]) -> str | None:
+    for patron, destinos in SINONIMOS.get(var, []):
+        if re.search(patron, texto):
+            if not opciones:
+                return destinos[0]
+            for d in destinos:
+                if d in opciones:
+                    return d
+    return None
 
 
 def normalizar_categoria(valor: str | None, var: str, opciones: list[str]) -> str | None:
@@ -177,9 +192,8 @@ def normalizar_categoria(valor: str | None, var: str, opciones: list[str]) -> st
     mapa = {_sin_acentos(o): o for o in opciones}
     if v in mapa:
         return mapa[v]
-    for patron, destino in SINONIMOS.get(var, []):
-        if re.search(patron, v):
-            return destino
+    if destino := _por_sinonimo(v, var, opciones):
+        return destino
     cerca = difflib.get_close_matches(v, list(mapa), n=1, cutoff=0.75)
     return mapa[cerca[0]] if cerca else v
 
@@ -312,16 +326,8 @@ def extraer_local(texto: str, opciones: dict[str, list[str]], nombre: str = "Pro
     nlgi = re.search(r"nlgi[^\d\n]{0,20}(\d(?:[.,]\d)?)", t)
     p["grado_nlgi"] = _num(nlgi.group(1)) if nlgi else None
 
-    p["espesante"] = None
-    for patron, destino in SINONIMOS["espesante"]:
-        if re.search(patron, t):
-            p["espesante"] = destino
-            break
-    p["aceite_base"] = None
-    for patron, destino in SINONIMOS["aceite_base"]:
-        if re.search(patron, t):
-            p["aceite_base"] = destino
-            break
+    p["espesante"] = _por_sinonimo(t, "espesante", opciones.get("espesante", []))
+    p["aceite_base"] = _por_sinonimo(t, "aceite_base", opciones.get("aceite_base", []))
     cobre = re.search(r"(?:cobre|copper)[^\n]{0,60}?\b(1a|1b|2a|2b|grado 1)\b", t)
     p["corrosion_cobre"] = cobre.group(1) if cobre else None
     p["requiere_nsf"] = bool(re.search(r"\bnsf\b|\bh1\b|food.?grade|grado alimenticio", t))

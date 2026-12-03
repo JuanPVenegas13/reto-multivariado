@@ -25,8 +25,10 @@ from reto_multivariado.recomendador import (
     VARIABLES,
     RecomendadorBaseline,
     RecomendadorGower,
+    _fmt,
     variables_de,
 )
+from reto_multivariado.regresion import ajustar_todos, rellenar_estimados
 
 load_dotenv(RAIZ / ".env")
 CARPETA_PDF = RAIZ / "pdf"
@@ -82,15 +84,18 @@ similitud (Gower) encuentra los productos más parecidos del catálogo.</p></div
 
 # --- Recursos cacheados ------------------------------------------------------------
 
-@st.cache_resource(show_spinner="Cargando catálogo y entrenando el recomendador…")
-def recursos():
-    catalogo, fuente = cargar_catalogo()
+@st.cache_resource(show_spinner="Cargando catálogo y entrenando los modelos…")
+def recursos(completar: bool):
+    catalogo_base, fuente = cargar_catalogo()
+    # Regresión lineal: se ajusta siempre con los datos medidos (catálogo sin completar)
+    regresiones = ajustar_todos(catalogo_base)
+    catalogo = rellenar_estimados(catalogo_base, regresiones) if completar else catalogo_base
     modelos = {"Gower (principal)": RecomendadorGower().fit(catalogo)}
     # El baseline ajusta un PCA por familia: requiere datos de grasas y aceites
     if all((catalogo["familia"] == f).any() for f in VARIABLES):
         modelos["Baseline PCA + coseno"] = RecomendadorBaseline("coseno").fit(catalogo)
         modelos["Baseline PCA + euclidiana"] = RecomendadorBaseline("euclidiana").fit(catalogo)
-    return catalogo, fuente, modelos
+    return catalogo_base, catalogo, fuente, modelos, regresiones
 
 
 @st.cache_data(show_spinner=False)
@@ -102,14 +107,21 @@ def extraer(pdf_bytes: bytes, motor: str, modelo: str, nombre: str, _api_key: st
     return extraer_local(texto, _opciones, nombre=nombre), texto
 
 
-catalogo, fuente_catalogo, modelos = recursos()
+with st.sidebar:
+    st.header("⚙️ Configuración")
+    completar_catalogo = st.toggle(
+        "Completar huecos del catálogo con regresión", value=False,
+        help="Rellena el factor de velocidad (grasas) y la visc. a 100 °C (aceites) de los productos "
+             "que no lo tienen medido, usando la regresión lineal. Así esos productos también se "
+             "comparan en esa variable. Apagado = solo datos medidos.")
+
+catalogo_base, catalogo, fuente_catalogo, modelos, regresiones = recursos(completar_catalogo)
 gower: RecomendadorGower = modelos["Gower (principal)"]
 familias_catalogo = sorted(catalogo["familia"].dropna().unique())
 
 # --- Barra lateral -------------------------------------------------------------------
 
 with st.sidebar:
-    st.header("⚙️ Configuración")
     api_key_env = os.environ.get("ANTHROPIC_API_KEY", "")
     api_key = st.text_input("API key de Anthropic", value=api_key_env, type="password",
                             help="Se lee de ANTHROPIC_API_KEY o del archivo .env. Sin key se usa el extractor local.")
@@ -131,9 +143,11 @@ with st.sidebar:
                f"({', '.join(f'{f}: {(catalogo.familia == f).sum()}' for f in familias_catalogo)})")
     st.caption(f"Fuente: `{fuente_catalogo}`")
 
-# --- Paso 1: PDF -----------------------------------------------------------------------
+# --- Paso 1: PDF (opcional) ----------------------------------------------------------------
 
-st.markdown('### <span class="paso">1</span>Sube la ficha técnica', unsafe_allow_html=True)
+st.markdown('### <span class="paso">1</span>Sube la ficha técnica <small>(opcional)</small>',
+            unsafe_allow_html=True)
+st.caption("Si no tienes PDF, salta al paso 2 y captura las propiedades a mano.")
 c1, c2 = st.columns([3, 2])
 with c1:
     subido = st.file_uploader("Ficha técnica en PDF", type=["pdf"], label_visibility="collapsed")
@@ -142,85 +156,92 @@ with c2:
     ejemplo = st.selectbox("…o elige un ejemplo de la carpeta `pdf/`", ["(ninguno)", *ejemplos],
                            disabled=subido is not None)
 
+pdf_bytes = nombre_pdf = None
 if subido is not None:
     pdf_bytes, nombre_pdf = subido.getvalue(), subido.name
 elif ejemplo != "(ninguno)":
     pdf_bytes, nombre_pdf = (CARPETA_PDF / ejemplo).read_bytes(), ejemplo
+
+prod: dict = {}          # producto extraído del PDF ({} = captura manual)
+pref = "manual"          # prefijo de las llaves de los widgets de la ficha
+ext = None
+if pdf_bytes is not None:
+    huella = hashlib.sha1(pdf_bytes).hexdigest()[:12]
+    nombre_base = Path(nombre_pdf).stem
+    clave_ext = f"{huella}-{motor}-{modelo_claude}"
+    col_b, col_info = st.columns([1, 3])
+    with col_b:
+        lanzar = st.button("✨ Extraer ficha", type="primary", width="stretch")
+    with col_info:
+        st.caption(f"📄 **{nombre_pdf}** · {len(pdf_bytes) / 1024:,.0f} KB · motor: **{motor_lbl}**")
+
+    if lanzar:
+        with st.status("Leyendo la ficha técnica…", expanded=True) as estado:
+            try:
+                st.write("📄 Extrayendo texto del PDF")
+                if motor == "claude":
+                    st.write(f"🤖 Enviando el documento a {modelo_claude}")
+                productos, texto = extraer(pdf_bytes, motor, modelo_claude, nombre_base,
+                                           api_key or None, gower.opciones("grasa"))
+                st.session_state["extraccion"] = {"clave": clave_ext, "productos": productos,
+                                                  "texto": texto, "pdf": nombre_pdf}
+                estado.update(label=f"Listo: {len(productos)} producto(s) detectado(s)",
+                              state="complete", expanded=False)
+            except Exception as e:  # noqa: BLE001 - se muestra al usuario
+                estado.update(label="Error en la extracción", state="error")
+                st.error(f"{type(e).__name__}: {e}")
+                if motor == "claude":
+                    st.info("Puedes cambiar a **Local (sin IA)** en la barra lateral, "
+                            "o capturar la ficha a mano en el paso 2.")
+
+    ext = st.session_state.get("extraccion")
+    if not ext or ext["clave"] != clave_ext:
+        ext = None
+        st.info("Pulsa **✨ Extraer ficha** para llenar el paso 2 desde el PDF.")
+    elif not ext["productos"]:
+        st.error("No se detectó ningún producto en la ficha: captura los valores a mano.")
+    else:
+        productos = ext["productos"]
+        if len(productos) > 1:
+            nombres = [f"{p.get('nombre') or 'Producto'}"
+                       + (f" · NLGI {p['grado_nlgi']:g}" if p.get("grado_nlgi") is not None else "")
+                       for p in productos]
+            elegido = st.radio("La ficha trae varios grados. ¿Cuál quieres comparar?", range(len(productos)),
+                               format_func=lambda i: nombres[i], horizontal=True)
+        else:
+            elegido = 0
+        prod = productos[elegido]
+        pref = f"{clave_ext}-{elegido}"
+
+        info = st.columns(4)
+        info[0].metric("Producto", prod.get("nombre") or nombre_base)
+        info[1].metric("Grado NLGI", f"{prod['grado_nlgi']:g}" if prod.get("grado_nlgi") is not None else "—")
+        info[2].metric("Motor", prod.get("fuente", motor_lbl))
+        info[3].metric("NSF H1", "Sí" if prod.get("requiere_nsf") else "No")
+        if prod.get("notas"):
+            st.caption(f"📝 {prod['notas']}")
+
+nombre_base = Path(nombre_pdf).stem if prod else "captura_manual"
+
+# --- Paso 2: ficha editable (siempre disponible) ----------------------------------------------
+
+st.markdown('### <span class="paso">2</span>Captura o ajusta la ficha', unsafe_allow_html=True)
+if prod:
+    st.caption("Los valores vienen del PDF. Corrige o borra lo que haga falta: las recomendaciones se "
+               "actualizan al instante. Los campos vacíos no cuentan en la distancia.")
 else:
-    st.info("👆 Sube un PDF o elige un ejemplo para empezar.")
-    st.stop()
+    st.caption("Captura a mano las propiedades que conozcas. Los campos vacíos no cuentan en la distancia.")
 
-huella = hashlib.sha1(pdf_bytes).hexdigest()[:12]
-nombre_base = Path(nombre_pdf).stem
-
-# --- Paso 2: extracción ------------------------------------------------------------------
-
-st.markdown('### <span class="paso">2</span>Extracción de propiedades', unsafe_allow_html=True)
-clave_ext = f"{huella}-{motor}-{modelo_claude}"
-col_b, col_info = st.columns([1, 3])
-with col_b:
-    lanzar = st.button("✨ Extraer ficha", type="primary", width="stretch")
-with col_info:
-    st.caption(f"📄 **{nombre_pdf}** · {len(pdf_bytes) / 1024:,.0f} KB · motor: **{motor_lbl}**")
-
-if lanzar:
-    with st.status("Leyendo la ficha técnica…", expanded=True) as estado:
-        try:
-            st.write("📄 Extrayendo texto del PDF")
-            if motor == "claude":
-                st.write(f"🤖 Enviando el documento a {modelo_claude}")
-            productos, texto = extraer(pdf_bytes, motor, modelo_claude, nombre_base,
-                                       api_key or None, gower.opciones("grasa"))
-            st.session_state["extraccion"] = {"clave": clave_ext, "productos": productos,
-                                              "texto": texto, "pdf": nombre_pdf}
-            estado.update(label=f"Listo: {len(productos)} producto(s) detectado(s)",
-                          state="complete", expanded=False)
-        except Exception as e:  # noqa: BLE001 - se muestra al usuario
-            estado.update(label="Error en la extracción", state="error")
-            st.error(f"{type(e).__name__}: {e}")
-            if motor == "claude":
-                st.info("Puedes cambiar a **Local (sin IA)** en la barra lateral para seguir probando.")
-            st.stop()
-
-ext = st.session_state.get("extraccion")
-if not ext or ext["clave"] != clave_ext:
-    st.info("Pulsa **✨ Extraer ficha** para leer el PDF.")
-    st.stop()
-
-productos = ext["productos"]
-if not productos:
-    st.error("No se detectó ningún producto en la ficha.")
-    st.stop()
-
-if len(productos) > 1:
-    nombres = [f"{p.get('nombre') or 'Producto'}" + (f" · NLGI {p['grado_nlgi']:g}" if p.get("grado_nlgi") is not None else "")
-               for p in productos]
-    elegido = st.radio("La ficha trae varios grados. ¿Cuál quieres comparar?", range(len(productos)),
-                       format_func=lambda i: nombres[i], horizontal=True)
-else:
-    elegido = 0
-prod = productos[elegido]
-pref = f"{clave_ext}-{elegido}"
-
-familia = prod.get("familia", "grasa")
-if familia not in familias_catalogo:
-    st.warning(f"La ficha parece ser de **{familia}**, pero el catálogo solo tiene {familias_catalogo}. "
+familia_pdf = prod.get("familia", "grasa") if prod else None
+if familia_pdf and familia_pdf not in familias_catalogo:
+    st.warning(f"La ficha parece ser de **{familia_pdf}**, pero el catálogo solo tiene {familias_catalogo}. "
                "Se compara como grasa.")
-    familia = familias_catalogo[0]
-
-info = st.columns(4)
-info[0].metric("Producto", prod.get("nombre") or nombre_base)
-info[1].metric("Grado NLGI", f"{prod['grado_nlgi']:g}" if prod.get("grado_nlgi") is not None else "—")
-info[2].metric("Motor", prod.get("fuente", motor_lbl))
-info[3].metric("NSF H1", "Sí" if prod.get("requiere_nsf") else "No")
-if prod.get("notas"):
-    st.caption(f"📝 {prod['notas']}")
-
-# --- Paso 3: ficha editable ----------------------------------------------------------------
-
-st.markdown('### <span class="paso">3</span>Revisa y ajusta la ficha', unsafe_allow_html=True)
-st.caption("Los valores vienen del PDF. Corrige o borra lo que haga falta: las recomendaciones se "
-           "actualizan al instante. Los campos vacíos no cuentan en la distancia.")
+    familia_pdf = familias_catalogo[0]
+familia = st.radio("Familia", familias_catalogo, horizontal=True, key=f"{pref}-familia",
+                   index=familias_catalogo.index(familia_pdf or ("grasa" if "grasa" in familias_catalogo
+                                                                    else familias_catalogo[0])),
+                   format_func=str.capitalize)
+pref = f"{pref}-{familia}"
 
 v = VARIABLES[familia]
 consulta = {"familia": familia}
@@ -256,6 +277,70 @@ with st.container(border=True):
                                    format="%g", step=None, placeholder="sin dato")
             if val is not None:
                 consulta[c] = float(val)
+
+# --- Paso 3: regresión lineal para el dato que falta ------------------------------------------
+
+st.markdown('### <span class="paso">3</span>Completar con regresión lineal', unsafe_allow_html=True)
+reg = next((m for m in regresiones.values() if m.esp.familia == familia), None)
+estimados: dict[str, float] = {}
+with st.container(border=True):
+    if reg is None:
+        st.caption("No hay modelo de regresión para esta familia.")
+    else:
+        obj, esp, met = reg.esp.objetivo, reg.esp, reg.metricas_
+        predictores = [*esp.numericas, *esp.categoricas]
+        lbl_obj = ETIQUETAS.get(obj, obj)
+        formula = " + ".join(f"log₁₀ {ETIQUETAS.get(c, c)}" if c in esp.log else ETIQUETAS.get(c, c)
+                             for c in predictores)
+        st.markdown(f"**Modelo:** {'log₁₀ ' if obj in esp.log else ''}{lbl_obj} ~ {formula}")
+        st.caption(f"Ajustado con {met['n']} {familia}s del catálogo con el dato medido · "
+                   f"R² (validación cruzada) = {met['R2_cv']:.2f} · "
+                   f"error relativo mediano = {met['error_relativo_mediano_cv']:.0%}")
+
+        faltan = [c for c in predictores if c not in consulta]
+        malos = [c for c in esp.numericas if c in esp.log and consulta.get(c, 1) <= 0]
+        x_consulta = pd.DataFrame([{c: consulta.get(c) for c in predictores}])
+        if faltan:
+            estado_obj = "ya está capturado" if obj in consulta else "falta"
+            st.info(f"{lbl_obj} {estado_obj}. Para estimarlo con la regresión hacen falta: "
+                    + ", ".join(f"**{ETIQUETAS.get(c, c)}**" for c in faltan) + ".")
+        elif malos:
+            st.warning("Las variables en log deben ser > 0: " + ", ".join(ETIQUETAS.get(c, c) for c in malos))
+        else:
+            pred = float(reg.predecir(x_consulta).iloc[0])
+            # Banda aproximada del 95 % con el RMSE de validación cruzada (en la escala del modelo)
+            rmse = met["RMSE_cv_escala_modelo"]
+            if obj in esp.log:
+                bajo, alto = pred / 10 ** (1.96 * rmse), pred * 10 ** (1.96 * rmse)
+            else:
+                bajo, alto = pred - 1.96 * rmse, pred + 1.96 * rmse
+            nuevas = [c for c in esp.categoricas
+                      if consulta[c] not in reg.modelo_.steps[0][1].named_transformers_["cat"]
+                      .categories_[esp.categoricas.index(c)]]
+            if nuevas:
+                st.warning("Categoría sin datos de entrenamiento (se trata como la categoría base): "
+                           + ", ".join(f"{ETIQUETAS.get(c, c)} = {consulta[c]}" for c in nuevas))
+            r1, r2 = st.columns([1, 2])
+            if obj in consulta:
+                medido = consulta[obj]
+                r1.metric(f"{lbl_obj} (estimado)", _fmt(pred),
+                          delta=f"{(pred / medido - 1):+.0%} vs. medido" if medido else None,
+                          delta_color="off")
+                r2.caption(f"La ficha ya trae {lbl_obj} = **{_fmt(medido)}**: se usa el valor medido. "
+                           f"La estimación sirve para validar el dato (intervalo ≈95 %: "
+                           f"{_fmt(bajo)} – {_fmt(alto)}).")
+            else:
+                r1.metric(f"{lbl_obj} (estimado)", _fmt(pred))
+                r2.caption(f"La ficha no trae {lbl_obj}. Intervalo aproximado del 95 %: "
+                           f"**{_fmt(bajo)} – {_fmt(alto)}**.")
+                if r2.toggle("Usar el valor estimado en la recomendación", value=True, key=f"{pref}-usar-reg"):
+                    consulta[obj] = pred
+                    estimados[obj] = pred
+    if completar_catalogo:
+        n_est = sum(int((catalogo_base[f"{m.esp.objetivo}"].isna()
+                         & catalogo[f"{m.esp.objetivo}"].notna()).sum()) for m in regresiones.values())
+        st.caption(f"🗂️ Catálogo completado: {n_est} valores del catálogo son estimados por regresión "
+                   "(se marcan como «~ valor» en el detalle).")
 
 llenadas = [c for c in variables_de(familia) if c in consulta]
 if not llenadas:
@@ -316,7 +401,8 @@ for i, (clase, medalla) in enumerate([("oro", "🥇"), ("plata", "🥈"), ("bron
         unsafe_allow_html=True)
 
 st.write("")
-tab_tabla, tab_graf, tab_radar = st.tabs(["📋 Ranking", "📊 Similitud", "🕸️ Perfil vs. ficha"])
+tab_tabla, tab_graf, tab_radar, tab_reg = st.tabs(["📋 Ranking", "📊 Similitud", "🕸️ Perfil vs. ficha",
+                                                   "📈 Regresión: ¿qué modificar?"])
 
 with tab_tabla:
     mostrar = tabla.reset_index()[["posicion", "codigo", "similitud", *(["cobertura"] if "cobertura" in tabla else []),
@@ -372,6 +458,62 @@ with tab_radar:
         st.caption("Escala 0–1 del recomendador (log en viscosidad/factor de velocidad, recorte p1–p99). "
                    "Huecos = el producto no tiene ese dato.")
 
+with tab_reg:
+    if reg is None:
+        st.info("No hay modelo de regresión para esta familia.")
+    else:
+        obj, lbl_obj = reg.esp.objetivo, ETIQUETAS.get(reg.esp.objetivo, reg.esp.objetivo)
+        st.caption(f"Con la regresión de **{lbl_obj}** se calcula cuánto habría que mover cada predictor "
+                   f"de un producto recomendado para que llegue al {lbl_obj} de la ficha "
+                   "(un predictor a la vez, los demás fijos).")
+        q1, q2 = st.columns(2)
+        cod_mod = q1.selectbox("Producto recomendado", list(tabla["codigo"]), key="reg-codigo")
+        deseado = q2.number_input(f"{lbl_obj} deseado", value=consulta.get(obj), format="%g", step=None,
+                                  placeholder="captúralo o estímalo en el paso 3",
+                                  key=f"reg-deseado-{pref}-{consulta.get(obj)}")
+        if deseado is None or deseado <= 0:
+            st.info(f"Indica un {lbl_obj} deseado (> 0).")
+        else:
+            try:
+                plan = reg.que_modificar(catalogo_base, cod_mod, float(deseado))
+            except (KeyError, ValueError) as e:
+                st.warning(str(e))
+            else:
+                a = plan.attrs
+                st.markdown(f"**{cod_mod}** tiene {lbl_obj} = **{_fmt(a['actual'])}** ({a['origen']}); "
+                            f"objetivo = **{_fmt(a['valor_deseado'])}**.")
+                ajustes = plan[plan["tipo"] == "ajustar variable"]
+                if not ajustes.empty:
+                    st.markdown("**Ajustar una variable numérica**")
+                    st.dataframe(pd.DataFrame({
+                        "Variable": ajustes["variable"].map(lambda c: ETIQUETAS.get(c, c)),
+                        "Valor actual": ajustes["valor_actual"].astype(float),
+                        "Valor necesario": ajustes["valor_necesario"].astype(float),
+                        "Cambio (%)": ajustes["cambio_pct"].astype(float),
+                        "Dentro del rango del catálogo": ajustes["dentro_del_catalogo"],
+                    }), hide_index=True, width="stretch", column_config={
+                        "Valor actual": st.column_config.NumberColumn(format="%.4g"),
+                        "Valor necesario": st.column_config.NumberColumn(format="%.4g"),
+                        "Cambio (%)": st.column_config.NumberColumn(format="%+.0f %%")})
+                cambios = plan[plan["tipo"] == "cambiar categoría"]
+                if not cambios.empty:
+                    st.markdown(f"**…o cambiar de categoría** (efecto estimado sobre {lbl_obj})")
+                    st.dataframe(pd.DataFrame({
+                        "Variable": cambios["variable"].map(lambda c: ETIQUETAS.get(c, c)),
+                        "De": cambios["valor_actual"].astype(str),
+                        "A": cambios["valor_necesario"].astype(str),
+                        f"{lbl_obj} resultante": cambios[f"{obj}_resultante"].astype(float),
+                    }), hide_index=True, width="stretch", column_config={
+                        f"{lbl_obj} resultante": st.column_config.NumberColumn(format="%.4g")})
+        with st.expander("Coeficientes y métricas del modelo"):
+            st.dataframe(pd.DataFrame([reg.metricas_]), hide_index=True, width="stretch")
+            st.dataframe(reg.coeficientes_, hide_index=True, width="stretch", column_config={
+                "coeficiente": st.column_config.NumberColumn(format="%.4f"),
+                "error_estandar": st.column_config.NumberColumn(format="%.4f"),
+                "t": st.column_config.NumberColumn(format="%.2f"),
+                "p_value": st.column_config.NumberColumn(format="%.4f"),
+                "interpretacion": st.column_config.TextColumn(width="large")})
+
 # --- Detalle por producto -------------------------------------------------------------------
 
 st.markdown("#### 🔍 Detalle de cada recomendación")
@@ -385,7 +527,11 @@ for _, f in tabla.reset_index().iterrows():
             for col in ("pedido", "diferencia"):
                 comp[col] = comp[col].map(lambda x: f"{x:g}" if isinstance(x, (int, float, np.floating)) and not pd.isna(x)
                                           else (x if isinstance(x, str) else "—"))
+            for var in estimados:
+                comp.loc[comp["variable"] == ETIQUETAS.get(var, var), "pedido"] += " (estimado)"
             comp["producto"] = comp["producto"].fillna("—")
+            if estimados or completar_catalogo:
+                st.caption("«(estimado)» y «~ valor» = calculado con la regresión lineal, no medido.")
             st.dataframe(comp, hide_index=True, width="stretch", column_config={
                 "variable": "Variable", "pedido": "Ficha PDF", "producto": "Producto",
                 "diferencia": "Diferencia",
@@ -399,7 +545,8 @@ for _, f in tabla.reset_index().iterrows():
                     st.markdown(f"**{titulo}**")
                     st.caption(txt.strip()[:600])
 
-with st.expander("📄 Texto extraído del PDF"):
-    st.text(ext["texto"][:8000] or "(el PDF no tiene capa de texto: solo Claude puede leerlo)")
+if ext:
+    with st.expander("📄 Texto extraído del PDF"):
+        st.text(ext["texto"][:8000] or "(el PDF no tiene capa de texto: solo Claude puede leerlo)")
 with st.expander("🧾 Consulta enviada al modelo"):
     st.json(consulta)
