@@ -280,3 +280,23 @@ def extender_catalogo(catalogo: pd.DataFrame, modelos: dict[str, ModeloRegresion
     for m in modelos.values():
         res = m.extender(res)
     return res
+
+
+def rellenar_estimados(catalogo: pd.DataFrame, modelos: dict[str, ModeloRegresion]) -> pd.DataFrame:
+    """Catálogo con los huecos del objetivo de cada modelo rellenados con la estimación.
+
+    A diferencia de `extender_catalogo`, escribe en la columna original (para que el
+    recomendador la use) y marca `<objetivo>__tipo = "estimado"` en las filas rellenadas.
+    """
+    res = catalogo.copy()
+    for m in modelos.values():
+        obj = m.esp.objetivo
+        est = m.extender(catalogo)[f"{obj}_estimado"]
+        hueco = est.notna()
+        res.loc[hueco, obj] = est[hueco]
+        tipo = f"{obj}__tipo"
+        if tipo not in res:
+            res[tipo] = None
+        res[tipo] = res[tipo].astype("object")
+        res.loc[hueco, tipo] = "estimado"
+    return res

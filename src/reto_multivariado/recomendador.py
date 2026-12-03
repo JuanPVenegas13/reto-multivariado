@@ -303,7 +303,8 @@ def _mostrar(valor, tipo) -> str | None:
     if isinstance(valor, str):
         return valor
     texto = f"{valor:g}"
-    return {"mayor": f"> {texto}", "menor": f"< {texto}", "rango": f"≈ {texto}"}.get(tipo, texto)
+    return {"mayor": f"> {texto}", "menor": f"< {texto}", "rango": f"≈ {texto}",
+            "estimado": f"~ {texto}"}.get(tipo, texto)
 
 
 # --- Método de referencia: baseline PCA ---------------------------------------
