@@ -294,6 +294,7 @@ with st.container(border=True):
                              for c in predictores)
         st.markdown(f"**Modelo:** {'log₁₀ ' if obj in esp.log else ''}{lbl_obj} ~ {formula}")
         st.caption(f"Ajustado con {met['n']} {familia}s del catálogo con el dato medido · "
+                   f"R² = {met['R2']:.2f} · R² ajustado ({met['p']} regresores) = {met['R2_ajustado']:.2f} · "
                    f"R² (validación cruzada) = {met['R2_cv']:.2f} · "
                    f"error relativo mediano = {met['error_relativo_mediano_cv']:.0%}")
 
@@ -506,7 +507,14 @@ with tab_reg:
                     }), hide_index=True, width="stretch", column_config={
                         f"{lbl_obj} resultante": st.column_config.NumberColumn(format="%.4g")})
         with st.expander("Coeficientes y métricas del modelo"):
-            st.dataframe(pd.DataFrame([reg.metricas_]), hide_index=True, width="stretch")
+            st.caption("**R²**: varianza explicada en los datos de ajuste. **R² ajustado**: "
+                       "1 − (1 − R²)(n − 1)/(n − p − 1); penaliza cada regresor extra (p cuenta las "
+                       "columnas del one-hot), así que solo sube si la variable aporta más de lo que "
+                       "aportaría por azar. **R²_cv**: R² sobre productos que el modelo no vio "
+                       "(validación cruzada de 5 folds).")
+            st.dataframe(pd.DataFrame([reg.metricas_]), hide_index=True, width="stretch",
+                         column_config={c: st.column_config.NumberColumn(format="%.3f")
+                                        for c in ["R2", "R2_ajustado", "R2_cv"]})
             st.dataframe(reg.coeficientes_, hide_index=True, width="stretch", column_config={
                 "coeficiente": st.column_config.NumberColumn(format="%.4f"),
                 "error_estandar": st.column_config.NumberColumn(format="%.4f"),

@@ -1,0 +1,633 @@
+% =====================================================================
+%  Reporte ejecutivo — Reto multivariado: recomendador de lubricantes
+%  Compilar:  pdflatex reporte_ejecutivo.tex  (dos veces, para índice y referencias)
+%  Figuras:   uv run python reports/reporte_ejecutivo/generar_figuras.py
+% =====================================================================
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\IfFileExists{spanish.ldf}
+  {\usepackage[spanish,es-noshorthands,es-tabla]{babel}}
+  {\usepackage[english]{babel}
+   \addto\captionsenglish{%
+     \renewcommand{\contentsname}{Índice}%
+     \renewcommand{\refname}{Referencias}%
+     \renewcommand{\figurename}{Figura}%
+     \renewcommand{\tablename}{Tabla}%
+     \renewcommand{\abstractname}{Resumen}}}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{azul}{HTML}{257DE0}
+\definecolor{naranja}{HTML}{F47230}
+\definecolor{aqua}{HTML}{00B894}
+\definecolor{gris}{HTML}{666666}
+\definecolor{fondo}{HTML}{F2F6FC}
+
+\newcommand{\var}[1]{\texttt{#1}}
+\newcommand{\Rdos}{R^2}
+\newcommand{\Radj}{\bar{R}^2}
+\newcommand{\repo}{\url{https://github.com/JuanPVenegas13/reto-multivariado}}
+
+\newcommand{\cuadro}[2]{%
+  \par\smallskip\noindent\colorbox{fondo}{\parbox{\dimexpr\linewidth-2\fboxsep}{%
+    \textbf{\color{azul}#1}\par\smallskip #2}}\par\smallskip}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{gris}Reporte ejecutivo — Recomendador de lubricantes}
+\fancyhead[R]{\small\color{gris}Métodos multivariados (Gpo 601)}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{14pt}
+
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+% ---------------------------------------------------------------------
+\title{\vspace{-1cm}
+  \textbf{Reporte ejecutivo}\\[0.4em]
+  \Large Recomendador de lubricantes a partir de fichas técnicas\\
+  \large con distancia de Gower, regresión lineal multivariada y extracción de PDF con IA}
+\author{%
+  Santiago de la Calleja Jiménez \quad \small A01641354\\
+  Juan Pablo Espinosa Maciel \quad \small A01646333\\
+  Arie Zalo González Álvarez \quad \small A01068178\\
+  Juan Pablo Venegas Padilla \quad \small A01647098\\[0.8em]
+  \normalsize Aplicación de métodos multivariados en ciencia de datos (Gpo 601)\\
+  \normalsize Tecnológico de Monterrey\\
+  \normalsize Socio formador: Interlub}
+\date{Diciembre de 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+% =====================================================================
+\begin{abstract}
+\noindent
+Interlub recibe con frecuencia fichas técnicas de lubricantes de la competencia o de la
+maquinaria de un cliente y necesita responder rápido: \emph{¿qué producto de nuestro
+catálogo es el más parecido y qué habría que cambiarle para igualar lo que se pide?} Hoy
+esa búsqueda depende de la experiencia de cada ingeniero. Este proyecto entrega una
+herramienta que la automatiza: (1) un \textbf{recomendador basado en la distancia de Gower}
+que, con solo las variables que el empleado capture, ordena los 341 productos del catálogo
+(224 grasas y 117 aceites); (2) dos \textbf{modelos de regresión lineal multivariada} que
+estiman variables faltantes (factor de velocidad en grasas y viscosidad a 100\,°C en
+aceites) y dicen cuánto mover cada propiedad para llegar al valor deseado; y (3) una
+\textbf{app en Streamlit} que lee la ficha en PDF con un modelo de lenguaje (Claude) y lo
+une todo. En una evaluación de autorrecuperación con 1{,}705 consultas simuladas, Gower
+regresa el producto correcto en el top 5 el 95\% de las veces, contra 68\% del método
+de referencia (PCA + similitud coseno) y 5\% del azar. El modelo de factor de velocidad
+alcanza $\Rdos = 0.738$, $\Radj = 0.722$ con 9 regresores y $\Rdos_{cv} = 0.693$ en
+validación cruzada, lo que permite extender la base en 61 grasas (+39\%).
+\end{abstract}
+
+\cuadro{Resultados clave}{%
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\textbf{Recomendador} & Gower: hit@5 = 0.95, hit@10 = 0.98, posición mediana = 1. Supera al
+  baseline PCA + coseno (hit@5 = 0.68) y es robusto al doble de ruido (0.91). \\
+\textbf{Regresión} & Factor de velocidad: $\Rdos = 0.74$, $\Radj = 0.72$, $\Rdos_{cv} = 0.69$.
+  Viscosidad a 100\,°C: $\Rdos = 0.94$, $\Radj = 0.94$, $\Rdos_{cv} = 0.93$. \\
+\textbf{Extensión de la base} & +61 factores de velocidad (158 $\to$ 219 grasas) y +18
+  viscosidades a 100\,°C (95 $\to$ 113 aceites), marcados como \emph{estimados}. \\
+\textbf{Recomendación} & Capturar al menos 4--5 pruebas por ficha: con 2 variables el top 5
+  acierta $\approx$79\%; con 5 o más, más del 97\%. \\
+\end{tabularx}}
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Problemática}
+
+Interlub es una empresa mexicana que formula y fabrica lubricantes especializados (grasas y
+aceites industriales). Una parte importante de su labor comercial consiste en atender
+solicitudes del tipo: \emph{“el cliente usa este producto (de otra marca) o tiene esta
+maquinaria; ¿qué le podemos ofrecer?”}. El insumo suele ser una \textbf{ficha técnica en PDF}
+con propiedades medidas por pruebas estandarizadas: viscosidad (ASTM D445), penetración de
+cono (ASTM D217~\cite{astmd217}), punto de gota, cuatro bolas, Timken, corrosión al cobre, factor de
+velocidad, temperatura de servicio, tipo de espesante y de aceite base, entre otras.
+
+El problema tiene cuatro dificultades:
+
+\begin{enumerate}
+  \item \textbf{Búsqueda manual y dependiente de expertos.} Comparar a ojo una ficha contra
+    cientos de productos es lento y los resultados cambian según quién lo haga.
+  \item \textbf{Datos heterogéneos e incompletos.} Cada producto tiene solo algunas pruebas
+    medidas, en escalas muy distintas (de $-40$ a 300\,°C; factores de velocidad de miles a
+    más de un millón), con valores censurados (“$>$ 300”), rangos (“260–290”) y texto libre.
+  \item \textbf{Fichas parciales.} La ficha del cliente casi nunca trae todas las variables;
+    un método que exija la información completa no sirve en la práctica.
+  \item \textbf{Además de “¿cuál se parece?”, “¿qué le cambio?”.} El ingeniero necesita saber
+    qué propiedad ajustar en la formulación del producto más cercano para alcanzar lo que
+    pide el cliente.
+\end{enumerate}
+
+No existe un historial de compras ni de casos resueltos que sirva como “respuesta correcta”,
+por lo que no se puede plantear como un problema supervisado de recomendación; se trata de una
+\textbf{recomendación basada en contenido}, en la que la similitud entre fichas técnicas es la
+pieza central.
+
+% =====================================================================
+\section{Objetivos y alcance}
+
+\textbf{Objetivo general.} Dada una ficha técnica (capturada a mano o leída de un PDF),
+regresar los 5--10 productos del catálogo de Interlub más parecidos, explicar por qué y
+sugerir qué modificar para acercarse al requerimiento.
+
+\textbf{Objetivos específicos.}
+\begin{itemize}
+  \item Limpiar y estandarizar la base de 341 productos, conservando la información de valores
+    censurados y rangos.
+  \item Diseñar una medida de similitud que funcione con información parcial y mezcle
+    variables numéricas, categóricas y binarias.
+  \item Compararla contra un método de referencia visto en clase (imputación + estandarización
+    + PCA + similitud coseno) con una evaluación objetiva y reproducible.
+  \item Ajustar modelos de regresión lineal multivariada para (a) \textbf{extender la base}
+    estimando valores faltantes y (b) indicar \textbf{qué características modificar}.
+  \item Entregar una aplicación usable por personal no técnico, que lea fichas en PDF.
+\end{itemize}
+
+\textbf{Fuera de alcance.} El sistema no reemplaza pruebas de laboratorio ni la decisión del
+ingeniero; los valores estimados son informativos. No se consideran precios, inventario ni
+compatibilidad química más allá de las variables de la base.
+
+% =====================================================================
+\section{Planeación}
+
+\subsection{Metodología de trabajo}
+
+{\sloppy El proyecto se organizó en etapas incrementales, cada una desarrollada en una rama de Git
+(\var{feature/limpieza-datos}, \var{feature/recomendador}, \var{feature/regresion},
+\var{feature/app-streamlit}) e integrada a \var{main} mediante \emph{pull requests} revisados
+por el equipo (12 PR en total). Cada etapa dejó tres productos: un módulo de Python
+reutilizable en \var{src/reto\_multivariado/}, un notebook que explica y justifica las
+decisiones, y pruebas automáticas en \var{tests/}.\par}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.45cm,
+  caja/.style={draw=azul, fill=fondo, rounded corners=3pt, align=center,
+               minimum height=1.15cm, text width=2.75cm, font=\footnotesize},
+  flecha/.style={-{Stealth[length=2mm]}, gris, thick}]
+  \node[caja] (datos) {\textbf{Datos crudos}\\ Excel, 341 prod.\\ 77 columnas};
+  \node[caja, right=of datos] (limp) {\textbf{Limpieza}\\ parseo, censura,\\ homologación};
+  \node[caja, right=of limp] (rec) {\textbf{Recomendador}\\ Gower vs.\\ PCA baseline};
+  \node[caja, right=of rec] (eval) {\textbf{Evaluación}\\ autorrecuperación\\ 1{,}705 consultas};
+  \node[caja, below=of limp] (reg) {\textbf{Regresión}\\ multivariada\\ ($\Rdos$, $\Radj$, CV)};
+  \node[caja, below=of rec] (app) {\textbf{App Streamlit}\\ PDF $\to$ ficha\\ $\to$ top 10};
+  \node[caja, below=of eval] (pdf) {\textbf{Extracción}\\ Claude (JSON)\\ o reglas locales};
+  \draw[flecha] (datos) -- (limp);
+  \draw[flecha] (limp) -- (rec);
+  \draw[flecha] (rec) -- (eval);
+  \draw[flecha] (limp) -- (reg);
+  \draw[flecha] (reg) -- (app);
+  \draw[flecha] (rec) -- (app);
+  \draw[flecha] (pdf) -- (app);
+\end{tikzpicture}
+\caption{Flujo general del proyecto.}
+\label{fig:flujo}
+\end{figure}
+
+\subsection{Etapas}
+
+\begin{enumerate}
+  \item \textbf{Infraestructura:} entorno reproducible con \var{uv} (Python 3.13 y versiones
+    fijas en \var{uv.lock}), estructura de carpetas, versionado de datos con DVC.
+  \item \textbf{Confidencialidad:} la base de Interlub es confidencial; los datos se cifran
+    con \var{age} antes de subirse al \emph{remote} de DVC (DagsHub), y los notebooks se
+    guardan sin salidas para no exponer códigos de producto en Git.
+  \item \textbf{Limpieza y exploración} de la base (Sección~\ref{sec:datos}).
+  \item \textbf{Recomendador} y su evaluación (Sección~\ref{sec:recomendador}).
+  \item \textbf{Regresión lineal multivariada} (Sección~\ref{sec:regresion}).
+  \item \textbf{Aplicación} con extracción de PDF (Sección~\ref{sec:app}).
+\end{enumerate}
+
+\subsection{Herramientas}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Herramienta} & \textbf{Uso} \\
+\midrule
+Python 3.13, \var{uv} & Lenguaje y gestor de entorno/dependencias reproducible. \\
+pandas, NumPy, PyArrow & Manejo de datos; almacenamiento intermedio en Parquet. \\
+scikit-learn & \var{LinearRegression}, \var{ColumnTransformer}, \var{OneHotEncoder},
+  \var{KFold}, \var{SimpleImputer}, \var{StandardScaler}, \var{PCA},
+  \var{cosine\_similarity}. \\
+SciPy & Errores estándar, estadísticos $t$ y $p$-values; prueba de Shapiro--Wilk. \\
+Matplotlib, Plotly, seaborn & Gráficas en notebooks y en la app. \\
+Streamlit & Aplicación web interactiva. \\
+Anthropic API (Claude) & Lectura de fichas PDF y extracción a JSON con esquema estricto. \\
+pypdf & Extracción de texto para el motor local sin IA. \\
+Git, GitHub, DVC, DagsHub, \var{age} & Control de versiones de código y datos, cifrado. \\
+pytest, Ruff & Pruebas automáticas (31) y estilo de código. \\
+\bottomrule
+\end{tabularx}
+\caption{Herramientas utilizadas.}
+\end{table}
+
+% =====================================================================
+\section{Datos y limpieza}
+\label{sec:datos}
+
+La base cruda (\var{DATOS\_TEC.xlsx}) contiene \textbf{341 productos y 77 columnas}: 224
+grasas y 117 aceites. La limpieza (\var{limpieza.py}, función \var{limpiar}) es un
+\emph{pipeline} determinista:
+
+\begin{enumerate}
+  \item \textbf{Selección y renombrado:} se conservan las 45 columnas relevantes con nombres
+    estandarizados (p.\,ej. \var{visc\_40c\_cst}, \var{penetracion\_cono\_25c}).
+  \item \textbf{Homologación de categorías:} minúsculas, espacios y variantes unificadas
+    (p.\,ej. “poli-urea” $\to$ “poliurea”).
+  \item \textbf{Anulación de pruebas cruzadas:} las pruebas propias de grasas se ponen en
+    vacío para aceites y viceversa.
+  \item \textbf{Parseo numérico con tipo:} cada celda se convierte en un par
+    \emph{(valor, tipo)} con tipo \emph{exacto} (3{,}047 celdas), \emph{rango} (51; se toma el
+    punto medio), \emph{mayor} (61) o \emph{menor} (14) (censurados; se toma la cota) e
+    \emph{inválido} (1). El tipo queda en una columna \var{<variable>\_\_tipo}, de modo que
+    ningún modelo confunde una cota con una medición.
+  \item \textbf{Binarias:} corrosión al cobre (1a/1b) y registro NSF.
+\end{enumerate}
+
+El resultado (\var{productos\_limpios.parquet}) es la entrada común del recomendador, la
+regresión y la app.
+
+% =====================================================================
+\section{Recomendador}
+\label{sec:recomendador}
+
+\subsection{Variables y transformaciones}
+
+\textbf{Filtros duros} (antes de comparar): la familia (grasa con grasa, aceite con aceite) y
+el registro NSF cuando el cliente lo exige. \textbf{Variables de la distancia:} las pruebas
+propias de cada familia más las comunes (cuatro bolas, Timken, corrosión, temperatura de
+servicio), todas con el mismo peso, a petición de la empresa.
+
+Como las escalas son muy distintas, cada variable numérica se lleva a $[0,1]$:
+(i) $\log_{10}$ en viscosidades y factor de velocidad, que son muy sesgadas;
+(ii) reescalamiento con los percentiles 1 y 99 de la familia y recorte a $[0,1]$, para que un
+valor extremo no comprima a los demás; (iii) un tope especial en la temperatura máxima, porque
+las bentonitas ($\approx$1200\,°C) inflarían la escala.
+
+\subsection{Método principal: distancia de Gower}
+
+La distancia de Gower~\cite{gower1971} compara variable por variable y promedia solo sobre las
+variables disponibles en ambos registros:
+\begin{equation}
+  d(q, p) \;=\; \frac{\sum_j \delta_{j}\, d_j(q,p)}{\sum_j \delta_j},
+  \qquad
+  d_j = \begin{cases}
+    |s_j(q) - s_j(p)| & \text{numérica (escala } [0,1]) \\
+    \mathbb{1}[q_j \neq p_j] & \text{categórica o binaria}
+  \end{cases}
+\end{equation}
+donde $\delta_j = 1$ si la variable $j$ está en la ficha $q$ y en el producto $p$. Su gran
+ventaja es que \textbf{ignora lo que el empleado no capturó}: no inventa valores. Cada
+recomendación reporta su \emph{cobertura} (variables comparadas / capturadas) y, en caso de
+empate, gana el producto comparado en más variables.
+
+\subsection{Método de referencia: imputación + PCA + similitud}
+
+Como regla para medir a Gower se implementó el enfoque visto en
+clase~\cite{johnson2007}: mismas transformaciones; imputación de faltantes con la mediana
+(\var{SimpleImputer}); estandarización $z$ (\var{StandardScaler}); \emph{one-hot} de
+categóricas, reponderado por $1/\sqrt{\sum_i p_i(1-p_i)}$ para que cada propiedad pese lo
+mismo; PCA con el 90\% de la varianza; y similitud coseno
+$\cos\theta = q\cdot p / (\lVert q\rVert\lVert p\rVert)$ o distancia euclidiana en el espacio
+de componentes.
+
+\subsection{Evaluación por autorrecuperación}
+
+Sin casos históricos, la respuesta correcta se simula: para cada producto se deja visible
+entre el 40 y el 70\% de sus variables (mínimo 2), se agrega ruido de $\pm5\%$ a las
+numéricas y se consulta; un buen método debe regresar el producto original en las primeras
+posiciones. Se hicieron 5 consultas por producto (1{,}705) con semilla fija, idénticas para
+todos los métodos. Métricas~\cite{manning2008,voorhees1999}: \textbf{hit@$k$} (fracción de
+consultas con el original en el top $k$) y \textbf{MRR} (promedio de $1/\text{posición}$). Ante
+empates se usa un criterio pesimista.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{figuras/evaluacion_recomendador.pdf}
+\caption{Desempeño de los métodos en 1{,}705 consultas de autorrecuperación (ruido $\pm5\%$).}
+\label{fig:recomendador}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{Ruido $\pm5\%$} & \multicolumn{3}{c}{Ruido $\pm10\%$} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Método & hit@5 & hit@10 & MRR & hit@5 & hit@10 & MRR \\
+\midrule
+\textbf{Gower}      & \textbf{0.948} & \textbf{0.982} & \textbf{0.755} & \textbf{0.914} & \textbf{0.968} & \textbf{0.673} \\
+PCA + coseno        & 0.677 & 0.804 & 0.476 & 0.643 & 0.776 & 0.444 \\
+PCA + euclidiana    & 0.543 & 0.659 & 0.396 & 0.521 & 0.643 & 0.368 \\
+Azar (referencia)   & 0.051 & 0.102 & 0.049 & 0.051 & 0.102 & 0.049 \\
+\bottomrule
+\end{tabular}
+\caption{Evaluación del recomendador y prueba de robustez con el doble de ruido.}
+\label{tab:recomendador}
+\end{table}
+
+\textbf{Lectura.} Gower regresa el producto original en primer lugar la mitad de las veces
+(posición mediana = 1). El baseline queda muy por debajo porque la imputación con la mediana
+acerca la consulta al “producto promedio”. Con Gower, las grasas (hit@5 = 0.98) superan a los
+aceites (0.89) porque en promedio tienen 12 variables llenas contra 7. La conclusión se
+mantiene con el doble de ruido y con otras semillas (diferencias menores a un punto).
+
+% =====================================================================
+\section{Regresión lineal multivariada}
+\label{sec:regresion}
+
+\subsection{Propósito y elección de la variable}
+
+La regresión cumple dos funciones: \textbf{extender la base} (estimar propiedades no
+medidas) e indicar \textbf{qué características modificar} del producto recomendado. Se
+evaluaron varias variables candidatas con validación cruzada; se eligió el \textbf{factor de
+velocidad} ($n\cdot d_m$, rpm $\times$ diámetro medio del rodamiento) de las grasas porque
+(a) le falta a casi un tercio de las grasas (66 de 224), (b) se predice razonablemente bien
+y (c) es físicamente explicable por la viscosidad del aceite base~\cite{skf2018}. Como modelo
+secundario se ajustó la viscosidad a 100\,°C de los aceites a partir de la de 40\,°C,
+relación que en escala logarítmica es casi lineal, como en la ecuación de
+Walther~\cite{astmd341}.
+
+\subsection{Especificación}
+
+\begin{equation}
+\log_{10}(\text{FV}) = \beta_0 + \beta_1\log_{10}(\nu_{\text{base},40}) + \beta_2\,\text{Pen}_{25}
+  + \sum_{k}\gamma_k\,\mathbb{1}[\text{espesante}=k] + \sum_{m}\delta_m\,\mathbb{1}[\text{aceite base}=m] + \varepsilon
+\end{equation}
+\begin{equation}
+\log_{10}(\nu_{100}) = \alpha_0 + \alpha_1\log_{10}(\nu_{40}) + \varepsilon
+\end{equation}
+
+Decisiones: \textbf{escala log-log} para variables muy sesgadas, de modo que $\beta_1$ es una
+elasticidad; \textbf{one-hot con \var{drop="first"}} (bases: bentonita y éster) para evitar
+colinealidad perfecta; \textbf{se excluyen los censurados} del entrenamiento, porque una cota
+no es el valor real. Se implementó con un \var{Pipeline} de scikit-learn~\cite{pedregosa2011};
+los errores estándar, estadísticos $t$ y $p$-values se calculan por MCO
+clásico~\cite{montgomery2012}.
+
+\subsection{Bondad de ajuste: \texorpdfstring{$R^2$}{R2}, \texorpdfstring{$R^2$}{R2} ajustado y validación cruzada}
+
+El coeficiente de determinación
+$\Rdos = 1 - \mathrm{SCE}/\mathrm{SCT}$ \textbf{nunca disminuye al agregar regresores}, aunque
+sean ruido; por sí solo premia siempre al modelo más grande. Por eso, en los modelos con varias
+variables se reporta además el \textbf{$R^2$ ajustado}~\cite{theil1961,montgomery2012}:
+\begin{equation}
+  \Radj \;=\; 1 - (1-\Rdos)\,\frac{n-1}{n-p-1},
+\end{equation}
+donde $n$ es el número de observaciones y $p$ el número de regresores \textbf{después del
+one-hot}, sin contar el intercepto (el espesante aporta 3 columnas y el aceite base 4, así que
+el modelo completo tiene $p=9$). $\Radj$ solo aumenta si una variable reduce el error más de lo
+que se esperaría por azar. Como tercera medida se usa el \textbf{$R^2$ con validación cruzada
+de 5 particiones} ($\Rdos_{cv}$)~\cite{hastie2009}: cada producto se predice con un modelo que
+no lo vio, por lo que mide la capacidad de generalizar y también penaliza el sobreajuste.
+
+\cuadro{Revisión e implementación del $R^2$ ajustado}{%
+En la versión previa el módulo \var{regresion.py} solo reportaba $\Rdos_{cv}$. Se agregaron
+$\Rdos$ y $\Radj$ del ajuste (con $p$ contado sobre la matriz de diseño ya codificada) a
+\var{ModeloRegresion.metricas\_}, al reporte \var{reports/regresion\_metricas.csv}, a la app
+(leyenda del modelo y tabla de métricas) y al notebook \var{03\_regresion.ipynb}, donde la
+comparación de variantes ahora usa las tres medidas. Una prueba automática verifica la fórmula
+y que un predictor de puro ruido aumente la penalización.}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{figuras/regresion_variantes.pdf}
+\caption{Factor de velocidad: $R^2$, $R^2$ ajustado y $R^2$ de validación cruzada al ir
+agregando predictores ($n = 158$; $p$ = regresores tras el one-hot).}
+\label{fig:variantes}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Modelo (factor de velocidad) & $p$ & $R^2$ & $\bar R^2$ & $R^2_{cv}$ & Error rel. mediano \\
+\midrule
+Solo viscosidad aceite base           & 1 & 0.674 & 0.672 & 0.664 & 24.5\% \\
++ espesante                           & 4 & 0.720 & 0.712 & 0.699 & 25.0\% \\
++ aceite base                         & 8 & 0.736 & 0.722 & 0.696 & 21.1\% \\
++ penetración (\textbf{modelo usado}) & 9 & 0.738 & 0.722 & 0.693 & 22.4\% \\
+\bottomrule
+\end{tabular}
+\caption{Comparación de especificaciones con penalización por número de regresores.}
+\label{tab:variantes}
+\end{table}
+
+\textbf{Lectura.} La viscosidad del aceite base sola explica la mayor parte de la variación.
+El espesante aporta aun descontando sus 3 columnas ($\Radj$: 0.672 $\to$ 0.712). El aceite base
+sube un poco $\Radj$ (0.722) y reduce el error relativo mediano a 21\%. La penetración
+\textbf{no aporta}: el $R^2$ sube de 0.736 a 0.738, pero $\Radj$ se queda en 0.722 y
+$\Rdos_{cv}$ baja ligeramente; es exactamente el caso que el $R^2$ ajustado está diseñado para
+detectar. Se mantiene en el modelo solo porque la función “qué modificar” únicamente puede
+sugerir cambios en las variables que el modelo incluye; las sugerencias sobre penetración se
+marcan como poco confiables (no significativa, $p \approx 0.26$). La brecha pequeña entre
+$\Rdos$ (0.738) y $\Radj$ (0.722) indica que el modelo no está inflado por exceso de
+regresores.
+
+\subsection{Coeficientes}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}lrrX@{}}
+\toprule
+Término & Coef. & $p$-value & Interpretación \\
+\midrule
+$\log_{10}$ visc. aceite base 40\,°C & $-0.424$ & $<0.001$ & Al duplicar la viscosidad, el factor de velocidad baja 25\% (elasticidad $-0.42$). \\
+Penetración 25\,°C & $0.0003$ & 0.260 & +0.6\% por cada +10 décimas de mm (no significativo). \\
+Espesante: poliurea & $-0.109$ & 0.046 & $-22\%$ frente a bentonita. \\
+Espesante: complejo de litio & $0.085$ & 0.161 & $+22\%$ frente a bentonita. \\
+Espesante: compl. sulfonato de Ca & $-0.081$ & 0.139 & $-17\%$ frente a bentonita. \\
+Aceite base: mineral USP & $0.153$ & 0.027 & $+42\%$ frente a éster. \\
+Aceite base: PAO & $0.042$ & 0.444 & $+10\%$ frente a éster. \\
+Aceite base: mineral / semisintético & $\approx 0$ & $>0.9$ & Sin diferencia frente a éster. \\
+\bottomrule
+\end{tabularx}
+\caption{Coeficientes del modelo de factor de velocidad (variable dependiente en $\log_{10}$).}
+\end{table}
+
+El signo negativo de la viscosidad coincide con la física del rodamiento: un aceite base más
+viscoso genera más fricción interna y limita la velocidad~\cite{skf2018}. En el modelo de
+aceites, $\hat\alpha_1 = 0.773$ ($p < 0.001$): al duplicar la viscosidad a 40\,°C, la de
+100\,°C aumenta 71\%.
+
+\subsection{Supuestos}
+
+La prueba de Shapiro--Wilk~\cite{shapiro1965} rechaza normalidad de los residuos ($p<0.001$),
+principalmente por una grasa atípica (factor $\approx 35{,}000$); sin ella, $p = 0.03$. Esto
+afecta la exactitud de los $p$-values, que deben leerse como aproximados, pero no la validez de
+$\Rdos_{cv}$ ni del error de validación cruzada, que no dependen de ese supuesto.
+
+\subsection{Usos: extensión de la base y “qué modificar”}
+
+\textbf{Extensión.} Se estimaron 61 factores de velocidad (158 $\to$ 219 grasas, +39\%) y 18
+viscosidades a 100\,°C (95 $\to$ 113 aceites). Los estimados se guardan en columnas separadas
+(\var{<objetivo>\_estimado}, \var{<objetivo>\_fuente}) y nunca sobrescriben el dato medido.
+
+\textbf{Qué modificar.} Dado el producto más parecido y el valor que requiere el cliente, el
+cambio necesario en escala del modelo es $\Delta = \log_{10} y^{*} - \log_{10} y$; para un
+predictor $x_j$ con coeficiente $\beta_j$ (los demás fijos) el valor necesario es
+$x_j\cdot 10^{\Delta/\beta_j}$ si $x_j$ está en log, o $x_j + \Delta/\beta_j$ si no. También se
+reporta el efecto de cambiar de categoría (p.\,ej. de espesante) y se avisa si el valor
+resultante queda fuera del rango observado en el catálogo (extrapolación).
+
+% =====================================================================
+\section{Aplicación y extracción de fichas en PDF}
+\label{sec:app}
+
+La aplicación en Streamlit (\var{app/streamlit\_app.py}) integra todo el flujo en cuatro
+pasos:
+
+\begin{enumerate}
+  \item \textbf{Ficha en PDF (opcional).} El usuario sube un PDF. Con el motor
+    \textbf{Claude} se envía el documento completo (incluye tablas e imágenes) a la API de
+    Anthropic~\cite{anthropic2026} y se pide un JSON con esquema estricto, con una entrada por
+    grado NLGI o variante de la ficha. Sin API key se usa un motor \textbf{local} de
+    expresiones regulares (menos preciso). Se probó con fichas públicas de Chevron, Anderol,
+    Cogelsa y Elkalub.
+  \item \textbf{Captura o corrección manual.} El formulario siempre está disponible, con menús
+    desplegables para las categóricas y avisos (p.\,ej. temperatura arriba del tope).
+  \item \textbf{Completar con regresión.} Si falta el factor de velocidad (grasas) o la
+    viscosidad a 100\,°C (aceites), se estima con un intervalo aproximado del 95\% (a partir
+    del RMSE de validación cruzada). La app muestra $R^2$, $R^2$ ajustado (con el número de
+    regresores) y $R^2_{cv}$ del modelo.
+  \item \textbf{Top de productos.} Ranking por Gower con cobertura, gráfica de distancias,
+    radar comparativo, tabla de diferencias por variable y la pestaña “¿Qué modificar?”.
+\end{enumerate}
+
+% =====================================================================
+\section{Conclusiones y recomendaciones}
+
+\begin{itemize}
+  \item \textbf{La distancia de Gower es la opción adecuada} para comparar fichas técnicas
+    parciales y mixtas: supera ampliamente al método de referencia (hit@5 0.95 vs. 0.68) porque
+    no inventa información y es robusta a errores de medición.
+  \item \textbf{La regresión lineal multivariada es útil y parsimoniosa.} El $R^2$ ajustado y la
+    validación cruzada confirman que la viscosidad del aceite base y el espesante son los
+    predictores que aportan; la penetración no mejora el ajuste. La base se extiende en un
+    39\% para el factor de velocidad.
+  \item \textbf{Herramienta lista para uso interno:} la app reduce la búsqueda manual a
+    unos segundos y deja trazabilidad (cobertura, diferencias por variable, valores
+    estimados marcados).
+  \item \textbf{Recomendación a Interlub:} capturar al menos 4--5 pruebas por ficha; priorizar
+    medir el factor de velocidad y registrar valores exactos en lugar de cotas
+    (“$>$ x”) cuando sea posible.
+\end{itemize}
+
+\subsection*{Limitaciones y trabajo futuro}
+
+\begin{itemize}
+  \item La evaluación mide la capacidad de reencontrar un producto, no la utilidad real para
+    reformular; convendría validarla con casos reales resueltos por ingenieros.
+  \item Los censurados se usan como su cota en la distancia; podrían tratarse con modelos de
+    datos censurados (p.\,ej. Tobit).
+  \item La regresión es lineal en log y sin interacciones; con más datos podrían explorarse
+    interacciones espesante $\times$ viscosidad o modelos regularizados.
+  \item Los pesos de las variables en Gower son iguales por petición de la empresa; podrían
+    calibrarse con retroalimentación de los usuarios.
+\end{itemize}
+
+% =====================================================================
+\section*{Recursos}\sloppy
+\addcontentsline{toc}{section}{Recursos}
+
+\begin{itemize}
+  \item \textbf{Repositorio del proyecto:} \repo
+  \item Instrucciones de instalación y ejecución: \var{start.md} y \var{README.md} del
+    repositorio.
+  \item Notebooks: \var{01\_limpieza\_datos.ipynb}, \var{02\_recomendador.ipynb},
+    \var{03\_regresion.ipynb}.
+  \item Código: \var{src/reto\_multivariado/} (\var{limpieza}, \var{recomendador},
+    \var{evaluacion}, \var{regresion}, \var{extraccion}, \var{catalogo}).
+  \item Reportes de métricas: \var{reports/*.csv}; figuras de este documento:
+    \var{reports/reporte\_ejecutivo/}\allowbreak\var{generar\_figuras.py}.
+  \item Los datos de Interlub son confidenciales y se distribuyen cifrados (DVC + \var{age});
+    se requiere la llave del equipo.
+\end{itemize}
+
+% =====================================================================
+\begin{thebibliography}{99}
+\addcontentsline{toc}{section}{Referencias}
+
+\bibitem{gower1971}
+Gower, J.\,C. (1971). A general coefficient of similarity and some of its properties.
+\emph{Biometrics}, 27(4), 857--871.
+
+\bibitem{johnson2007}
+Johnson, R.\,A. y Wichern, D.\,W. (2007). \emph{Applied Multivariate Statistical Analysis}
+(6.ª ed.). Pearson Prentice Hall.
+
+\bibitem{montgomery2012}
+Montgomery, D.\,C., Peck, E.\,A. y Vining, G.\,G. (2012). \emph{Introduction to Linear
+Regression Analysis} (5.ª ed.). Wiley.
+
+\bibitem{theil1961}
+Theil, H. (1961). \emph{Economic Forecasts and Policy} (2.ª ed.). North-Holland.
+
+\bibitem{hastie2009}
+Hastie, T., Tibshirani, R. y Friedman, J. (2009). \emph{The Elements of Statistical Learning:
+Data Mining, Inference, and Prediction} (2.ª ed.). Springer.
+
+\bibitem{shapiro1965}
+Shapiro, S.\,S. y Wilk, M.\,B. (1965). An analysis of variance test for normality (complete
+samples). \emph{Biometrika}, 52(3--4), 591--611.
+
+\bibitem{pedregosa2011}
+Pedregosa, F. et al. (2011). Scikit-learn: Machine learning in Python. \emph{Journal of Machine
+Learning Research}, 12, 2825--2830.
+
+\bibitem{manning2008}
+Manning, C.\,D., Raghavan, P. y Schütze, H. (2008). \emph{Introduction to Information
+Retrieval}. Cambridge University Press.
+
+\bibitem{voorhees1999}
+Voorhees, E.\,M. (1999). The TREC-8 question answering track report. En \emph{Proceedings of
+the Eighth Text REtrieval Conference (TREC-8)}, NIST, 77--82.
+
+\bibitem{skf2018}
+SKF Group (2018). \emph{Rolling bearings} (catálogo general, PUB BU/P1 17000/1 EN). Sección de
+lubricación: factor de velocidad $n\cdot d_m$ y selección de grasas.
+
+\bibitem{astmd341}
+ASTM International. \emph{ASTM D341: Standard Practice for Viscosity--Temperature Equations
+and Charts for Liquid Petroleum or Hydrocarbon Products}. West Conshohocken, PA.
+
+\bibitem{astmd217}
+ASTM International. \emph{ASTM D217: Standard Test Methods for Cone Penetration of Lubricating
+Grease}. West Conshohocken, PA.
+
+\bibitem{anthropic2026}
+Anthropic (2026). \emph{Claude API documentation: PDF support and structured outputs}.
+\url{https://docs.anthropic.com}
+
+\bibitem{streamlit}
+Streamlit Inc. \emph{Streamlit documentation}. \url{https://docs.streamlit.io}
+
+\bibitem{dvc}
+Iterative. \emph{DVC: Data Version Control}. \url{https://dvc.org}
+
+\end{thebibliography}
+
+\end{document}

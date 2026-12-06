@@ -13,7 +13,7 @@ Modelos definidos (ESPECIFICACIONES):
 
 Uso:
     modelo = ModeloRegresion(ESPECIFICACIONES["factor_velocidad"]).fit(catalogo)
-    modelo.metricas_          → R², RMSE y MAE con validación cruzada
+    modelo.metricas_          → R², R² ajustado; R², RMSE y MAE con validación cruzada
     modelo.coeficientes_      → coeficientes, p-values e interpretación
     modelo.extender(catalogo) → catálogo con la columna <objetivo>_estimado
 """
@@ -122,21 +122,38 @@ class ModeloRegresion:
         pred_cv = cross_val_predict(self._nuevo_pipeline(), x, y, cv=cv)
         self.real_ = y_real
         self.pred_cv_ = pd.Series(self._de_escala(pred_cv), index=d.index)
-        self.metricas_ = self._metricas(y, pred_cv, y_real.to_numpy(), self.pred_cv_.to_numpy())
 
         self.modelo_ = self._nuevo_pipeline().fit(x, y)
+        pred_ajuste = self.modelo_.predict(x)
+        self.n_regresores_ = len(self.modelo_.steps[-1][1].coef_)  # columnas tras el one-hot
+        self.metricas_ = self._metricas(y, pred_cv, y_real.to_numpy(), self.pred_cv_.to_numpy(),
+                                        pred_ajuste)
         self.rangos_ = {c: (d[c].min(), d[c].max()) for c in self.esp.numericas}
         self.coeficientes_ = self._tabla_coeficientes(x, y)
         return self
 
-    def _metricas(self, y, pred, y_orig, pred_orig) -> dict:
+    def _metricas(self, y, pred, y_orig, pred_orig, pred_ajuste) -> dict:
+        """Métricas del ajuste (R², R² ajustado) y de validación cruzada (R²_cv, RMSE, MAE).
+
+        R² ajustado = 1 − (1 − R²)·(n − 1)/(n − p − 1), con p = regresores después del
+        one-hot (sin intercepto). Penaliza agregar variables que no aportan: a diferencia
+        del R², puede bajar al meter un predictor inútil. El R²_cv también penaliza el
+        sobreajuste, pero midiendo el error sobre datos que el modelo no vio.
+        """
+        n, p = len(y), self.n_regresores_
+        sct = np.sum((y - y.mean()) ** 2)
+        r2_ajuste = 1 - np.sum((y - pred_ajuste) ** 2) / sct
+        r2_ajustado = 1 - (1 - r2_ajuste) * (n - 1) / (n - p - 1) if n - p - 1 > 0 else np.nan
         resid = y - pred
-        r2 = 1 - np.sum(resid ** 2) / np.sum((y - y.mean()) ** 2)
+        r2 = 1 - np.sum(resid ** 2) / sct
         error_rel = np.abs(pred_orig - y_orig) / np.abs(y_orig)
         return {
             "modelo": self.esp.nombre,
             "familia": self.esp.familia,
-            "n": len(y),
+            "n": n,
+            "p": p,
+            "R2": float(r2_ajuste),
+            "R2_ajustado": float(r2_ajustado),
             "R2_cv": r2,
             "RMSE_cv_escala_modelo": float(np.sqrt(np.mean(resid ** 2))),
             "MAE_cv": float(np.mean(np.abs(pred_orig - y_orig))),

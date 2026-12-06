@@ -1,3 +1,3 @@
-modelo,familia,n,R2_cv,RMSE_cv_escala_modelo,MAE_cv,error_relativo_mediano_cv
-factor_velocidad,grasa,158,0.6927,0.149,121038.5478,0.2241
-visc_100c_cst,aceite,95,0.9318,0.1168,21.4345,0.135
+modelo,familia,n,p,R2,R2_ajustado,R2_cv,RMSE_cv_escala_modelo,MAE_cv,error_relativo_mediano_cv
+factor_velocidad,grasa,158,9,0.7382,0.7222,0.6927,0.149,121038.5478,0.2241
+visc_100c_cst,aceite,95,1,0.9436,0.943,0.9318,0.1168,21.4345,0.135
