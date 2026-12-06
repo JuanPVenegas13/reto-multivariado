@@ -4,7 +4,7 @@ Salidas:
 - data/processed/productos_extendidos.parquet → base limpia + columnas <objetivo>_estimado
   y <objetivo>_fuente ("medido"/"estimado"). CONFIDENCIAL: se cifra con
   ./scripts/dvc_encrypt.sh.
-- reports/regresion_metricas.csv      → R², RMSE y MAE con validación cruzada (sin códigos).
+- reports/regresion_metricas.csv      → R² y R² ajustado del ajuste; R², RMSE y MAE con validación cruzada (sin códigos).
 - reports/regresion_coeficientes.csv  → coeficientes, p-values e interpretación (sin códigos).
 
 Uso:  uv run python scripts/extender_datos.py
@@ -37,7 +37,7 @@ def main() -> None:
     coeficientes.round(4).to_csv(COEFICIENTES)
 
     pd.set_option("display.width", 160)
-    print("== Métricas (validación cruzada, 5 folds)\n", metricas.round(3).to_string(index=False))
+    print("== Métricas (R² y R² ajustado del ajuste; *_cv con validación cruzada, 5 folds)\n", metricas.round(3).to_string(index=False))
     for nombre, m in modelos.items():
         obj = m.esp.objetivo
         conteo = extendido[f"{obj}_fuente"].value_counts().to_dict()

@@ -46,6 +46,25 @@ def test_excluye_faltantes_y_censurados(catalogo, esp):
     assert m.metricas_["n"] == len(catalogo) - 10 - 1
 
 
+def test_r2_ajustado_penaliza_regresores(catalogo, esp):
+    m = ModeloRegresion(esp).fit(catalogo)
+    met = m.metricas_
+    n, p = met["n"], met["p"]
+    assert p == 2                                           # visc + espesante_b
+    assert met["R2_ajustado"] == pytest.approx(1 - (1 - met["R2"]) * (n - 1) / (n - p - 1))
+    assert met["R2_ajustado"] < met["R2"]
+    # Un predictor de puro ruido sube (o deja igual) el R², pero el ajustado no debe premiarlo
+    rng = np.random.default_rng(1)
+    con_ruido = catalogo.assign(ruido=rng.normal(size=len(catalogo)))
+    esp_ruido = Especificacion(nombre="y", familia="grasa", objetivo="y",
+                               numericas=["visc", "ruido"], categoricas=["espesante"],
+                               log=["y", "visc"])
+    m2 = ModeloRegresion(esp_ruido).fit(con_ruido)
+    assert m2.metricas_["p"] == 3
+    assert m2.metricas_["R2"] >= met["R2"]
+    assert (m2.metricas_["R2"] - m2.metricas_["R2_ajustado"]) > (met["R2"] - met["R2_ajustado"])
+
+
 def test_extender_no_toca_el_original(catalogo, esp):
     m = ModeloRegresion(esp).fit(catalogo)
     ext = m.extender(catalogo)
